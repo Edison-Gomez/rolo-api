@@ -3,6 +3,13 @@
 API REST construida con Node.js, Express 5, TypeScript y MongoDB.
 Arquitectura por capas (rutas → controlador → servicio → repositorio).
 
+## Documentación interactiva (Swagger)
+
+- En línea: https://rolo-api-osh2.onrender.com/docs
+- Local: http://localhost:3000/docs (también `/docs.json` con la especificación OpenAPI)
+
+Desde ahí se ven todos los endpoints y se pueden probar con **Try it out**.
+
 ## Instalación
 
 ```bash
@@ -31,6 +38,20 @@ Base URL: `http://localhost:3000/api/v1/demo`
 
 Health check: `GET /health`
 
+## Cuentas de usuario (login con JWT)
+
+Base URL local: `http://localhost:3000/api/v1/auth`
+
+| Método | Ruta | Qué hace |
+| ------ | ---- | -------- |
+| POST   | `/registro` | Crea una cuenta `{ nombre, email, password }` y devuelve `{ token, usuario }` |
+| POST   | `/login` | Inicia sesión `{ email, password }` y devuelve `{ token, usuario }` |
+| GET    | `/yo` | Datos del usuario del token |
+
+- La contraseña se guarda cifrada con **bcrypt** (colección `usuarios`, correo único).
+- El token (JWT, dura 30 días) se envía en el encabezado `Authorization: Bearer <token>`.
+- Ver puntos y fotos es libre; **crear, editar, borrar, confirmar y subir fotos requieren sesión** (si no: 401).
+
 ## Módulo `puntos` (la API de Rolo)
 
 Base URL local: `http://localhost:3000/api/v1/puntos`
@@ -44,6 +65,10 @@ Base URL local: `http://localhost:3000/api/v1/puntos`
 | DELETE | `/:id` | Elimina un punto |
 | POST   | `/:id/confirmar` | "Yo también lo vi": suma una confirmación |
 | PATCH  | `/:id/estado` | Marca un reporte como arreglado (`{ "resuelto": true }`) o lo reabre (`false`) |
+| POST   | `/:id/fotos` | Sube una foto `{ imagen: "data:image/jpeg;base64,...", tipo?: "foto" \| "despues" }` |
+| DELETE | `/:id/fotos/:fotoId` | Quita una foto |
+
+Y `GET /api/v1/fotos/:id` devuelve la imagen (sirve directo en `<img src>`).
 
 ### Cuerpo para crear (POST)
 
@@ -58,12 +83,18 @@ Base URL local: `http://localhost:3000/api/v1/puntos`
 }
 ```
 
-### Quién puede editar o borrar
+### Quién puede hacer qué
 
-Cada celular genera una llave secreta y la manda en el encabezado `X-Rolo-Llave`.
-Al crear un punto se guarda solo la huella SHA-256 de esa llave (campo `propietario`, que nunca se
-devuelve). `PUT` y `DELETE` responden **403** si la llave no coincide. Confirmar ("yo también lo vi")
-y marcar como arreglado los puede hacer cualquiera.
+- **Editar, borrar y subir fotos del punto:** solo el usuario que lo publicó (si no: **403**).
+  Los puntos de antes del login se reconocen por la llave del celular (`X-Rolo-Llave`, se guarda solo su huella SHA-256).
+- **"Yo también lo vi":** cualquier usuario, **una sola vez** por reporte y no en los propios.
+- **Marcar arreglado y subir la foto del "después":** cualquier usuario.
+
+### Fotos en MongoDB
+
+Las fotos llegan comprimidas desde la app (~100-200 KB) y se guardan en binario en la colección `fotos`
+(máximo 900 KB cada una y 4 por punto). El punto solo guarda los ids, así listar sigue siendo liviano.
+Al borrar un punto se borran sus fotos. El plan gratis de Atlas (512 MB) alcanza para unas 3.000 fotos.
 
 Obligatorios: `categoria`, `lat` y `lng`. Categorías válidas: `reporte`, `casa`, `mirador`,
 `parque`, `biblioteca`, `museo`, `monumento`, `restaurante`, `centro_comercial`, `aeropuerto`, `otro`.
@@ -86,7 +117,8 @@ Se pueden combinar: `/api/v1/puntos?categoria=reporte&resuelto=false&lat=4.6&lng
    - Build Command: `npm install --include=dev && npm run build`
    - Start Command: `npm start`
    - Instance type: Free.
-4. Variables de entorno: `MONGO_URI` (la de Atlas) y `MONGO_DB_NAME` (por ejemplo `rolo`).
+4. Variables de entorno: `MONGO_URI` (la de Atlas), `MONGO_DB_NAME` (por ejemplo `rolo`)
+   y `JWT_SECRET` (un texto largo y aleatorio para firmar las sesiones).
    No pongas `NODE_ENV=production` en el build, o npm no instala TypeScript y falla `tsc`.
 5. Prueba: `https://<tu-servicio>.onrender.com/health` y luego `/api/v1/puntos`.
 

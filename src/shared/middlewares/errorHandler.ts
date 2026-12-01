@@ -22,11 +22,15 @@ export const errorHandler = (
     res: Response,
     _next: NextFunction
 ): void => {
-    const statusCode = err instanceof AppError ? err.statusCode : 500;
-    const message =
-        err instanceof AppError || env.nodeEnv !== "production"
+    // Errores de Express al leer el cuerpo (JSON mal formado, foto muy pesada…) traen su propio status.
+    const deExpress = (err as { status?: number; type?: string }).status;
+    const statusCode = err instanceof AppError ? err.statusCode : deExpress && deExpress < 500 ? deExpress : 500;
+    let message =
+        err instanceof AppError || statusCode < 500 || env.nodeEnv !== "production"
             ? err.message
             : "Error interno del servidor";
+    if (statusCode === 413) message = "El contenido es demasiado grande (máximo 2 MB)";
+    if ((err as { type?: string }).type === "entity.parse.failed") message = "El cuerpo de la petición no es un JSON válido";
 
     if (statusCode >= 500) {
         console.error(err);

@@ -32,3 +32,15 @@ export class ForbiddenError extends AppError {
         super(message, 403);
     }
 }
+
+export class UnauthorizedError extends AppError {
+    constructor(message = "Inicia sesión para hacer esto") {
+        super(message, 401);
+    }
+}
+
+export class ConflictError extends AppError {
+    constructor(message = "El recurso ya existe") {
+        super(message, 409);
+    }
+}

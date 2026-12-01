@@ -1,6 +1,8 @@
 import { createHash } from "crypto";
 import { ObjectId } from "mongodb";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../shared/errors/AppError";
+import { UsuarioSesion } from "../../shared/auth/token";
+import { FotoRepository } from "../fotos/foto.repository";
 import { CATEGORIAS, Categoria, FiltrosPuntos, Punto, PuntoDTO } from "./punto.model";
 import { PuntoRepository } from "./punto.repository";
 
@@ -11,12 +13,14 @@ const RADIO_MAXIMO = 50_000; // 50 km
 export class PuntoService {
 
     private readonly puntoRepository = new PuntoRepository();
+    private readonly fotoRepository = new FotoRepository();
 
     /**
-     * `llave` es el secreto que cada celular manda en el encabezado X-Rolo-Llave.
-     * Se guarda solo su huella: quien lea la base de datos no puede usarla.
+     * Crea un punto a nombre del usuario que inició sesión.
+     * `llave` (encabezado X-Rolo-Llave) se sigue guardando como respaldo:
+     * solo se guarda su huella, quien lea la base de datos no puede usarla.
      */
-    async create(data: PuntoDTO, llave?: string): Promise<Punto> {
+    async create(data: PuntoDTO, usuario: UsuarioSesion, llave?: string): Promise<Punto> {
         const nombre = this.optionalString(data?.nombre, "nombre", 80);
         const nota = this.optionalString(data?.nota, "nota", 500);
         const direccion = this.optionalString(data?.direccion, "direccion", 200);
@@ -34,6 +38,11 @@ export class PuntoService {
             fechaArreglo: null,
             confirmaciones: 0,
             propietario: llave ? this.huella(llave) : null,
+            usuarioId: new ObjectId(usuario.id),
+            autor: usuario.nombre,
+            confirmadoPor: [],
+            fotos: [],
+            fotoDespues: null,
             createdAt: now,
             updatedAt: now,
         });
@@ -81,9 +90,9 @@ export class PuntoService {
         return punto;
     }
 
-    async update(id: string, data: PuntoDTO, llave?: string): Promise<Punto> {
+    async update(id: string, data: PuntoDTO, usuario: UsuarioSesion, llave?: string): Promise<Punto> {
         const objectId = this.toObjectId(id);
-        await this.exigirPropietario(objectId, llave);
+        await this.exigirPropietario(objectId, usuario, llave);
         const changes: Partial<Punto> = {};
 
         if (data.nombre !== undefined) changes.nombre = this.optionalString(data.nombre, "nombre", 80);
@@ -103,9 +112,15 @@ export class PuntoService {
         return this.ensureFound(await this.puntoRepository.update(objectId, changes));
     }
 
-    // "Yo también lo vi": suma una confirmación al reporte.
-    async confirmar(id: string): Promise<Punto> {
-        return this.ensureFound(await this.puntoRepository.confirmar(this.toObjectId(id)));
+    // "Yo también lo vi": cada usuario suma una sola confirmación, y no a su propio punto.
+    async confirmar(id: string, usuario: UsuarioSesion): Promise<Punto> {
+        const punto = await this.findById(id);
+        if (punto.usuarioId?.toHexString() === usuario.id) {
+            throw new BadRequestError("No puedes confirmar tu propio reporte");
+        }
+        const confirmado = await this.puntoRepository.confirmar(punto._id!, new ObjectId(usuario.id));
+        // Si ya lo había confirmado no pasa nada: se devuelve tal como está.
+        return confirmado ?? punto;
     }
 
     // Marca un reporte como arreglado (o lo vuelve a abrir con { "resuelto": false }).
@@ -119,35 +134,46 @@ export class PuntoService {
             throw new BadRequestError("Solo los reportes (huecos, daños) se pueden marcar como arreglados");
         }
         const now = new Date();
+        // Si se vuelve a abrir, la foto del "después" ya no aplica.
+        if (!valor && punto.fotoDespues) {
+            await this.fotoRepository.delete(punto.fotoDespues);
+        }
         return this.ensureFound(
             await this.puntoRepository.update(punto._id!, {
                 resuelto: valor,
                 fechaArreglo: valor ? now : null,
+                ...(valor ? {} : { fotoDespues: null }),
                 updatedAt: now,
             })
         );
     }
 
-    async delete(id: string, llave?: string): Promise<void> {
-        await this.exigirPropietario(this.toObjectId(id), llave);
-        const deleted = await this.puntoRepository.delete(this.toObjectId(id));
+    async delete(id: string, usuario: UsuarioSesion, llave?: string): Promise<void> {
+        const objectId = this.toObjectId(id);
+        await this.exigirPropietario(objectId, usuario, llave);
+        const deleted = await this.puntoRepository.delete(objectId);
         if (!deleted) {
             throw new NotFoundError("Punto no encontrado");
         }
+        await this.fotoRepository.deleteByPunto(objectId);
     }
 
     // ---------------------------------------------------------------- propietario
 
-    // Solo el celular que publicó el punto puede editarlo o borrarlo.
-    // Confirmar y marcar como arreglado sí los puede hacer cualquiera.
-    private async exigirPropietario(id: ObjectId, llave?: string): Promise<void> {
+    // Solo quien publicó el punto puede editarlo o borrarlo: el mismo usuario
+    // (o, para puntos de antes del login, el mismo celular con su llave).
+    // Confirmar y marcar como arreglado sí los puede hacer cualquier usuario.
+    async exigirPropietario(id: ObjectId, usuario: UsuarioSesion, llave?: string): Promise<Punto> {
         const punto = await this.puntoRepository.findById(id);
         if (!punto) {
             throw new NotFoundError("Punto no encontrado");
         }
-        if (!punto.propietario || !llave || this.huella(llave) !== punto.propietario) {
+        const porUsuario = !!punto.usuarioId && punto.usuarioId.toHexString() === usuario.id;
+        const porLlave = !punto.usuarioId && !!punto.propietario && !!llave && this.huella(llave) === punto.propietario;
+        if (!porUsuario && !porLlave) {
             throw new ForbiddenError("Solo quien publicó este punto puede editarlo o borrarlo");
         }
+        return punto;
     }
 
     private huella(llave: string): string {
@@ -188,7 +214,7 @@ export class PuntoService {
         return { lat, lng };
     }
 
-    private toObjectId(id: string): ObjectId {
+    toObjectId(id: string): ObjectId {
         if (!ObjectId.isValid(id)) {
             throw new BadRequestError(`Identificador inválido: ${id}`);
         }

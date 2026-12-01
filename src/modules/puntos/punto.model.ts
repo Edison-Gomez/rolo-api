@@ -46,7 +46,16 @@ export interface Punto {
     confirmaciones: number;
     // Huella (SHA-256) de la llave secreta del celular que lo publicó.
     // Solo ese celular puede editarlo o borrarlo. Nunca se envía en las respuestas.
+    // (Puntos viejos, de antes del login.)
     propietario?: string | null;
+    // Usuario que lo publicó (login) y su nombre para mostrar "Publicado por …".
+    usuarioId?: ObjectId | null;
+    autor?: string;
+    // Usuarios que ya dijeron "Yo también lo vi" (cada uno cuenta una sola vez).
+    confirmadoPor?: ObjectId[];
+    // Fotos guardadas en la colección "fotos": las del punto y la del "después" (arreglado).
+    fotos?: ObjectId[];
+    fotoDespues?: ObjectId | null;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -89,6 +98,10 @@ export interface PuntoRespuesta {
     resuelto: boolean;
     fechaArreglo: Date | null;
     confirmaciones: number;
+    autor: string;
+    // Ids de las fotos: se ven en GET /api/v1/fotos/:id
+    fotos: string[];
+    fotoDespues: string | null;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -104,6 +117,9 @@ export const aRespuesta = (punto: Punto): PuntoRespuesta => ({
     resuelto: punto.resuelto,
     fechaArreglo: punto.fechaArreglo,
     confirmaciones: punto.confirmaciones,
+    autor: punto.autor ?? "",
+    fotos: (punto.fotos ?? []).map((f) => f.toHexString()),
+    fotoDespues: punto.fotoDespues ? punto.fotoDespues.toHexString() : null,
     createdAt: punto.createdAt,
     updatedAt: punto.updatedAt,
 });

@@ -54,11 +54,28 @@ export class PuntoRepository {
         );
     }
 
-    // Suma 1 a las confirmaciones sin tener que leer el documento antes.
-    async confirmar(id: ObjectId): Promise<Punto | null> {
+    // Suma 1 a las confirmaciones solo si ese usuario no había confirmado antes.
+    // Devuelve null si ya había confirmado (o si el punto no existe).
+    async confirmar(id: ObjectId, usuarioId: ObjectId): Promise<Punto | null> {
+        return this.collection().findOneAndUpdate(
+            { _id: id, confirmadoPor: { $ne: usuarioId } },
+            { $addToSet: { confirmadoPor: usuarioId }, $inc: { confirmaciones: 1 }, $set: { updatedAt: new Date() } },
+            { returnDocument: "after" }
+        );
+    }
+
+    async agregarFoto(id: ObjectId, fotoId: ObjectId): Promise<Punto | null> {
         return this.collection().findOneAndUpdate(
             { _id: id },
-            { $inc: { confirmaciones: 1 }, $set: { updatedAt: new Date() } },
+            { $push: { fotos: fotoId }, $set: { updatedAt: new Date() } },
+            { returnDocument: "after" }
+        );
+    }
+
+    async quitarFoto(id: ObjectId, fotoId: ObjectId): Promise<Punto | null> {
+        return this.collection().findOneAndUpdate(
+            { _id: id },
+            { $pull: { fotos: fotoId }, $set: { updatedAt: new Date() } },
             { returnDocument: "after" }
         );
     }
